@@ -41,18 +41,18 @@ Queda con su ícono 🛒, pantalla completa y funcionando sin conexión, como cu
 
 ## 🚀 Cómo publicarla (una sola vez, gratis)
 
-La app ya viene lista para **GitHub Pages**:
+La app se publica con **GitHub Pages**. Solo hay que activarlo una vez:
 
-1. En este repositorio, andá a **Settings → Pages**.
-2. En **Source** elegí **GitHub Actions**.
-3. Asegurate de que estos archivos estén en la rama `main` (si estás leyendo esto en `main`, ya está).
-4. Al hacer push a `main`, el workflow *"Publicar en GitHub Pages"* la publica solo. La dirección queda:
+1. En este repositorio, andá a **Settings → Pages** (Configuración → Páginas).
+2. En **Build and deployment → Source** dejá **"Deploy from a branch"**.
+3. En **Branch** elegí la rama principal del repo, carpeta **`/ (root)`**, y tocá **Save**.
+4. Esperá 1-2 minutos y la app queda viva en:
 
 ```
 https://tejadafacundo23.github.io/Carrito/
 ```
 
-Ese es el link que le pasás a tu familia y amigos. 🎉
+Ese es el link que le pasás a tu familia y amigos 🎉. De ahí en adelante, cada cambio que se suba a esa rama se publica solo.
 
 ---
 
