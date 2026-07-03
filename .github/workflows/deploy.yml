@@ -3,7 +3,9 @@ name: Publicar en GitHub Pages
 
 on:
   push:
-    branches: [main]
+    # main y la rama por defecto actual del repo; si más adelante renombrás
+    # la rama principal a "main", esto sigue funcionando igual.
+    branches: [main, claude/grocery-cart-mobile-app-yn380t]
   workflow_dispatch:
 
 permissions:
