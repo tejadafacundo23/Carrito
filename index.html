@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Changuito 🛒 · Listas para el súper</title>
+  <meta name="description" content="Armá tus carritos de compras, marcá lo que vas encontrando y controlá el total en la caja. Solo o compartido con tu gente.">
+  <meta name="theme-color" content="#eef3f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c110e" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Changuito">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="app"><div id="screen"></div></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="sheet-root"></div>
+
+  <script src="firebase-config.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/cloud.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

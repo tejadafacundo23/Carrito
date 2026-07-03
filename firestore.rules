@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Reglas de seguridad para los carritos compartidos en vivo de Changuito.
+// Pegalas en Firebase Console → Firestore Database → Reglas.
+//
+// Cualquier usuario autenticado (la app usa sesiones anónimas automáticas)
+// puede leer/escribir carritos. El acceso real lo da conocer el código del
+// carrito, que es aleatorio y solo lo tiene quien recibió la invitación.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /carts/{cartId} {
+      allow read, write: if request.auth != null;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

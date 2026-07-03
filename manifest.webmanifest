@@ -1,0 +1,17 @@
+{
+  "name": "Changuito – Listas para el súper",
+  "short_name": "Changuito",
+  "description": "Armá tus carritos de compras, marcá lo que vas encontrando y controlá el total en la caja. Solo o compartido con tu gente.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b9d6c",
+  "theme_color": "#0b9d6c",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
