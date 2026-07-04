@@ -26,7 +26,9 @@
     watching: null,        // { code, unsub }
     prevShared: {},        // últimos items vistos por código (para avisos)
     deferredInstall: null,
-    suggOpen: false
+    suggOpen: false,
+    stickyFound: new Set(), // recién marcados en Pendientes: se quedan a la vista para cargar precio
+    lastTabKey: null
   };
 
   const profile = () => DB.getProfile();
@@ -50,17 +52,25 @@
   }
 
   /* ---------------- Sheets (paneles inferiores) ---------------- */
-  function openSheet(html) {
+  // El timer de limpieza se guarda para poder cancelarlo si se abre otra hoja
+  // enseguida (menú → compartir, menú → confirmar…); si no, borraba la nueva.
+  let sheetClearTimer = null;
+
+  function openSheet(html, { cta = '' } = {}) {
+    if (sheetClearTimer) { clearTimeout(sheetClearTimer); sheetClearTimer = null; }
     const root = sheetRoot();
     root.innerHTML = `
       <div class="backdrop" data-act="sheet-close"></div>
       <div class="sheet" role="dialog" aria-modal="true">
         <div class="grab"></div>
-        ${html}
+        <button class="sheet-x" data-act="sheet-close" aria-label="Cerrar">✕</button>
+        <div class="sheet-body">${html}</div>
+        ${cta ? `<div class="sheet-cta">${cta}</div>` : ''}
       </div>`;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      $('.backdrop', root).classList.add('show');
-      $('.sheet', root).classList.add('show');
+      const bd = $('.backdrop', root), sh = $('.sheet', root);
+      if (bd) bd.classList.add('show');
+      if (sh) sh.classList.add('show');
     }));
     return $('.sheet', root);
   }
@@ -71,18 +81,19 @@
     if (!sh) return;
     sh.classList.remove('show');
     bd && bd.classList.remove('show');
-    setTimeout(() => { root.innerHTML = ''; }, 240);
+    if (sheetClearTimer) clearTimeout(sheetClearTimer);
+    sheetClearTimer = setTimeout(() => { root.innerHTML = ''; sheetClearTimer = null; }, 240);
   }
 
   function confirmSheet({ title, msg, okLabel = 'Confirmar', danger = true }) {
     return new Promise((resolve) => {
       const sh = openSheet(`
         <h2>${esc(title)}</h2>
-        <p class="subtle">${esc(msg)}</p>
-        <div class="btnrow">
+        <p class="subtle">${esc(msg)}</p>`, {
+        cta: `
           <button class="btn" data-x="no">Cancelar</button>
-          <button class="btn ${danger ? 'danger' : 'primary'}" data-x="yes">${esc(okLabel)}</button>
-        </div>`);
+          <button class="btn ${danger ? 'danger' : 'primary'}" data-x="yes">${esc(okLabel)}</button>`
+      });
       sh.addEventListener('click', (e) => {
         const b = e.target.closest('[data-x]');
         if (!b) return;
@@ -334,6 +345,8 @@
     } else {
       stopWatching();
       S.cart = null;
+      S.stickyFound.clear();
+      S.lastTabKey = null;
       renderHome();
     }
   }
@@ -433,12 +446,16 @@
   const qtyPrefix = (it) => it.unit === 'u' ? `${DB.num(it.qty)}×` : `${DB.num(it.qty)}${it.unit}`;
 
   function itemRow(it, { big = false } = {}) {
-    const lt = DB.lineTotal(it);
     let right = '';
     if (it.status === 'found') {
-      right = lt.none ? '<span class="price est">sin precio</span>'
-        : `<span class="price ${lt.est ? 'est' : ''}">${lt.est ? '≈ ' : ''}${DB.money(lt.amount)}</span>`;
-    } else if (it.estPrice != null) {
+      // el precio se carga acá mismo, sin abrir ninguna ventana (y es opcional)
+      const val = it.price != null ? String(it.price) : '';
+      const lt = DB.lineTotal(it);
+      const subt = it.price != null && it.qty !== 1 && it.priceMode !== 'total'
+        ? `<div class="subt">${fmtQty(it)} = ${DB.money(lt.amount)}</div>` : '';
+      right = `<input class="pinline" data-pid="${it.id}" type="text" inputmode="decimal"
+        placeholder="$ precio" value="${esc(val)}" aria-label="Precio de ${esc(it.name)}">${subt}`;
+    } else if (it.status === 'pending' && it.estPrice != null) {
       right = `<span class="price est">≈ ${DB.money(DB.round2(it.estPrice * it.qty))}</span>`;
     }
     const byOther = isShared() && it.status !== 'pending' && it.statusBy && Cloud.uid && it.statusBy.uid !== Cloud.uid;
@@ -450,12 +467,13 @@
         <button class="check" data-act="check" data-id="${it.id}" aria-label="Marcar">
           <span class="ring">${ringMark}</span>
         </button>
-        <div class="mid" data-act="edit-item" data-id="${it.id}">
+        <div class="mid">
           <div class="name">${esc(it.name)}</div>
           ${sub ? `<div class="sub">${sub}</div>` : ''}
         </div>
-        <div class="right" data-act="${it.status === 'found' ? 'price-item' : 'edit-item'}" data-id="${it.id}">${right}</div>
-        ${big ? `<button class="iconbtn plain" data-act="mark-missing" data-id="${it.id}" aria-label="No había">🚫</button>` : ''}
+        <div class="right">${right}</div>
+        ${big && it.status === 'pending' ? `<button class="iconbtn plain nohay" data-act="mark-missing" data-id="${it.id}" aria-label="No había">🚫</button>` : ''}
+        <button class="iconbtn plain edit" data-act="edit-item" data-id="${it.id}" aria-label="Editar ${esc(it.name)}">✏️</button>
       </div>`;
   }
 
@@ -497,7 +515,9 @@
   }
 
   function tabPendientes(cart) {
-    const pend = cart.items.filter((i) => i.status === 'pending');
+    // los recién marcados se quedan a la vista (tachados) para cargarles el precio ahí mismo
+    const pend = cart.items.filter((i) => i.status === 'pending'
+      || (i.status === 'found' && S.stickyFound.has(i.id)));
     const missing = cart.items.filter((i) => i.status === 'missing');
     return `
       ${pend.length ? renderGroups(pend, { big: true }) : `
@@ -562,11 +582,58 @@
         : `<button class="btn primary" data-act="finish-cart">✅ Finalizar compra</button>`}`;
   }
 
+  function totalbarParts(t) {
+    const est = t.subtotal === 0 && t.estTotal > 0;
+    return {
+      lbl: est ? 'Estimado' : 'Total',
+      amt: (est || t.hasEst ? '≈ ' : '') + DB.money(est ? t.estTotal : t.finalTotal),
+      prog: `${t.found}/${t.count} en el changuito`
+    };
+  }
+
+  function updateTotalbar() {
+    if (!S.cart) return;
+    const bar = $('.totalbar');
+    if (!bar) return;
+    const p = totalbarParts(DB.totals(S.cart));
+    $('.lbl', bar).textContent = p.lbl;
+    $('.amt', bar).textContent = p.amt;
+    $('.prog', bar).textContent = p.prog;
+  }
+
+  /* Precio escrito directo en la fila: guarda sin re-dibujar (no pierde el foco) */
+  const cloudPriceTimers = {};
+  function inlinePrice(inp, flush) {
+    const id = inp.dataset.pid;
+    const it = S.cart && S.cart.items.find((i) => i.id === id);
+    if (!it) return;
+    const p = DB.parseNum(inp.value);
+    it.price = p;
+    it.priceMode = 'unit';
+    if (isShared()) {
+      clearTimeout(cloudPriceTimers[id]);
+      const send = () => Cloud.patchItem(S.cart.shared, id, { price: p, priceMode: 'unit' }).catch(cloudErr);
+      if (flush) send(); else cloudPriceTimers[id] = setTimeout(send, 600);
+    } else {
+      saveLocal();
+    }
+    if (flush && p != null) DB.recordPrice(it);
+    updateTotalbar();
+  }
+
   function renderCartScreen() {
     const cart = S.cart;
     const t = DB.totals(cart);
+    const tb = totalbarParts(t);
     const addVal = $('#addinput') ? $('#addinput').value : '';
     const addFocus = document.activeElement && document.activeElement.id === 'addinput';
+    const ae = document.activeElement;
+    const keepP = ae && ae.classList && ae.classList.contains('pinline')
+      ? { pid: ae.dataset.pid, value: ae.value, pos: ae.selectionStart } : null;
+
+    // al cambiar de pestaña se limpia la lista de "recién marcados" de Pendientes
+    const tabKey = `${cart.id}/${S.tab}`;
+    if (S.lastTabKey !== tabKey) { S.stickyFound.clear(); S.lastTabKey = tabKey; }
 
     const members = cart.shared && cart.members
       ? Object.values(cart.members).map((n) => `<span class="m">${esc(n)}</span>`).join('')
@@ -594,9 +661,9 @@
       </div>
       <div class="bottomdock">
         <div class="totalbar">
-          <span class="lbl">${t.subtotal === 0 && t.estTotal > 0 ? 'Estimado' : 'Total'}</span>
-          <span class="amt">${t.subtotal === 0 && t.estTotal > 0 ? '≈ ' + DB.money(t.estTotal) : (t.hasEst ? '≈ ' : '') + DB.money(t.finalTotal)}</span>
-          <span class="prog">${t.found}/${t.count} en el changuito</span>
+          <span class="lbl">${tb.lbl}</span>
+          <span class="amt">${tb.amt}</span>
+          <span class="prog">${tb.prog}</span>
         </div>
         <div class="tabbar">
           ${tabs.map((tb) => `
@@ -616,6 +683,20 @@
         if (e.key === 'Enter') { e.preventDefault(); quickAdd(); }
       });
       if (addVal) renderSuggest();
+    }
+
+    // campos de precio dentro de cada fila
+    $$('.pinline', screen()).forEach((pi) => {
+      pi.addEventListener('input', () => inlinePrice(pi, false));
+      pi.addEventListener('change', () => inlinePrice(pi, true));
+    });
+    if (keepP) {
+      const pi = $(`.pinline[data-pid="${keepP.pid}"]`, screen());
+      if (pi) {
+        pi.value = keepP.value;
+        pi.focus();
+        try { pi.setSelectionRange(keepP.pos, keepP.pos); } catch { }
+      }
     }
   }
 
@@ -670,11 +751,11 @@
       <p class="subtle">${firstRun
         ? 'Bienvenido a <b>Changuito</b>, tu app para armar las compras del súper. ¿Cómo te llamás? Se usa para los carritos compartidos.'
         : 'Así te van a ver los demás en los carritos compartidos.'}</p>
-      <div class="field"><input id="f-name" type="text" maxlength="24" placeholder="Tu nombre" value="${esc(profile().name)}"></div>
-      <div class="btnrow">
+      <div class="field"><input id="f-name" type="text" maxlength="24" placeholder="Tu nombre" value="${esc(profile().name)}"></div>`, {
+      cta: `
         ${firstRun ? '<button class="btn" data-x="skip">Después</button>' : '<button class="btn" data-x="skip">Cancelar</button>'}
-        <button class="btn primary" data-x="ok">Guardar</button>
-      </div>`);
+        <button class="btn primary" data-x="ok">Guardar</button>`
+    });
     DB.setFlag('askedName');
     const done = (save) => {
       if (save) {
@@ -700,10 +781,11 @@
         <label>Nombre</label>
         <input id="f-cname" type="text" maxlength="40" placeholder="Ej: Súper semanal">
       </div>
-      <div class="chips" style="margin-bottom:16px">
+      <div class="chips" style="margin-bottom:6px">
         ${ideas.map((n) => `<button class="chip" data-idea="${esc(n)}">${esc(n)}</button>`).join('')}
-      </div>
-      <button class="btn primary" data-x="ok">Crear carrito</button>`);
+      </div>`, {
+      cta: '<button class="btn primary" data-x="ok">Crear carrito</button>'
+    });
     const create = () => {
       const name = $('#f-cname', sh).value.trim() || 'Mi carrito';
       const cart = DB.upsertCart(DB.newCart(name));
@@ -719,14 +801,24 @@
     setTimeout(() => $('#f-cname', sh).focus(), 300);
   }
 
-  function openRenameSheet() {
+  function openRenameSheet(cartArg) {
+    const cart = cartArg || S.cart;
+    const inCart = S.cart && S.cart.id === cart.id;
     const sh = openSheet(`
       <h2>Renombrar carrito</h2>
-      <div class="field"><input id="f-rname" type="text" maxlength="40" value="${esc(S.cart.name)}"></div>
-      <button class="btn primary" data-x="ok">Guardar</button>`);
+      <div class="field"><input id="f-rname" type="text" maxlength="40" value="${esc(cart.name)}"></div>`, {
+      cta: '<button class="btn primary" data-x="ok">Guardar</button>'
+    });
     const done = () => {
       const name = $('#f-rname', sh).value.trim();
-      if (name) Ops.setMeta({ name });
+      if (name) {
+        if (inCart) Ops.setMeta({ name });
+        else {
+          cart.name = name.slice(0, 40);
+          DB.upsertCart(cart);
+          if (cart.shared) Cloud.init().then(() => Cloud.setMeta(cart.shared, { name: cart.name })).catch(() => { });
+        }
+      }
       closeSheet(); renderRoute(true);
     };
     sh.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) done(); });
@@ -734,133 +826,147 @@
   }
 
   /* ------- alta / edición de producto ------- */
+  const UNIT_LABELS = { u: 'unidad', kg: 'kg', g: 'g', L: 'litro', ml: 'ml', pack: 'pack', doc: 'docena' };
+
   function openItemSheet(itemId = null, prefillName = '') {
     const it = itemId ? S.cart.items.find((i) => i.id === itemId) : null;
-    const data = it || DB.newItem({ name: prefillName });
-    if (!it && prefillName) data.category = DB.guessCategory(prefillName);
     const isEdit = !!it;
+    const data = it || DB.newItem({ name: prefillName });
+    if (!isEdit && prefillName) data.category = DB.guessCategory(prefillName);
+    const extrasOpen = isEdit && data.estPrice != null;
 
     const sh = openSheet(`
       <h2>${isEdit ? 'Editar producto' : 'Agregar producto'}</h2>
       <div class="field">
         <label>Producto</label>
-        <input id="f-iname" type="text" maxlength="60" placeholder="Ej: Leche entera" value="${esc(data.name)}">
+        <input id="f-iname" type="text" maxlength="60" placeholder="Ej: Leche entera" value="${esc(data.name)}" enterkeyhint="done">
       </div>
       <div class="fieldrow">
-        <div class="field">
+        <div class="field" style="flex:1.3">
           <label>Cantidad</label>
           <div class="stepper">
-            <button type="button" data-step="-1">−</button>
+            <button type="button" data-step="-1" aria-label="Menos">−</button>
             <input id="f-qty" type="text" inputmode="decimal" value="${DB.round2(data.qty)}">
-            <button type="button" data-step="1">＋</button>
+            <button type="button" data-step="1" aria-label="Más">＋</button>
           </div>
         </div>
         <div class="field">
           <label>Unidad</label>
-          <div class="chips" id="f-units">
-            ${DB.UNITS.map((u) => `<button class="chip ${data.unit === u ? 'on' : ''}" data-unit="${u}">${u}</button>`).join('')}
+          <select id="f-unit">
+            ${DB.UNITS.map((u) => `<option value="${u}" ${data.unit === u ? 'selected' : ''}>${UNIT_LABELS[u] || u}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Detalles (opcional: marca, tamaño…)</label>
+        <input id="f-notes" type="text" maxlength="120" placeholder="Ej: La Serenísima, sachet x1L" value="${esc(data.notes)}">
+      </div>
+      <button type="button" class="moretoggle ${extrasOpen ? 'open' : ''}" id="f-more">
+        🏷️ Categoría y precio estimado <small>(opcional)</small><span class="chev">▾</span>
+      </button>
+      <div id="f-extra" class="${extrasOpen ? '' : 'hidden'}">
+        <div class="field">
+          <label>Precio estimado</label>
+          <input id="f-est" type="text" inputmode="decimal" placeholder="Cuánto creés que sale" value="${data.estPrice ?? ''}">
+        </div>
+        <div class="field">
+          <label>Categoría</label>
+          <div class="catgrid" id="f-cats">
+            ${DB.CATEGORIES.map((c) => `<button type="button" class="${data.category === c.id ? 'on' : ''}" data-cat="${c.id}"><span class="e">${c.e}</span>${esc(c.name.split(' ')[0])}</button>`).join('')}
           </div>
         </div>
       </div>
-      <div class="field">
-        <label>Detalles (marca, tamaño…)</label>
-        <input id="f-notes" type="text" maxlength="120" placeholder="Ej: La Serenísima, sachet x1L" value="${esc(data.notes)}">
-      </div>
-      <div class="field">
-        <label>Precio estimado (opcional)</label>
-        <input id="f-est" type="text" inputmode="decimal" placeholder="$ por ${data.unit === 'u' ? 'unidad' : data.unit}" value="${data.estPrice ?? ''}">
-      </div>
-      <div class="field">
-        <label>Categoría</label>
-        <div class="catgrid" id="f-cats">
-          ${DB.CATEGORIES.map((c) => `<button class="${data.category === c.id ? 'on' : ''}" data-cat="${c.id}"><span class="e">${c.e}</span>${esc(c.name.split(' ')[0])}</button>`).join('')}
-        </div>
-      </div>
       ${isEdit ? `
-        <div class="btnrow" style="margin-bottom:10px">
+        <div class="btnrow" style="margin:2px 0 4px">
           ${data.status === 'missing'
             ? '<button class="btn" data-x="restore">↩️ Volver a pendiente</button>'
             : '<button class="btn" data-x="missing">🚫 No había</button>'}
           <button class="btn danger" data-x="delete">🗑 Eliminar</button>
-        </div>` : ''}
-      <button class="btn primary" data-x="save">${isEdit ? 'Guardar cambios' : 'Agregar al carrito'}</button>`);
+        </div>` : ''}`, {
+      cta: `
+        <button class="btn" data-x="cancel">Cancelar</button>
+        <button class="btn primary" data-x="save">${isEdit ? 'Guardar' : 'Agregar al carrito'}</button>`
+    });
 
-    let unit = data.unit, cat = data.category;
+    let cat = data.category;
+    let catTouched = isEdit;
     const qtyInp = $('#f-qty', sh);
+
+    const save = () => {
+      const name = $('#f-iname', sh).value.trim();
+      if (!name) { toast('✏️ Poné el nombre del producto'); $('#f-iname', sh).focus(); return; }
+      const fields = {
+        name,
+        qty: DB.parseNum(qtyInp.value) || 1,
+        unit: $('#f-unit', sh).value,
+        category: cat,
+        notes: $('#f-notes', sh).value.trim(),
+        estPrice: DB.parseNum($('#f-est', sh).value)
+      };
+      closeSheet();
+      if (isEdit) { Ops.updateItem(data.id, fields); toast('✔️ Cambios guardados'); }
+      else { Ops.addItem(fields); toast(`✔️ ${esc(name)} agregado al carrito`); }
+      renderRoute(true);
+    };
 
     sh.addEventListener('click', (e) => {
       const stepBtn = e.target.closest('[data-step]');
       if (stepBtn) {
         const cur = DB.parseNum(qtyInp.value) || 1;
-        const next = Math.max(0.25, DB.round2(cur + Number(stepBtn.dataset.step)));
-        qtyInp.value = next;
+        qtyInp.value = Math.max(0.25, DB.round2(cur + Number(stepBtn.dataset.step)));
         return;
       }
-      const unitBtn = e.target.closest('[data-unit]');
-      if (unitBtn) {
-        unit = unitBtn.dataset.unit;
-        $$('#f-units .chip', sh).forEach((c) => c.classList.toggle('on', c.dataset.unit === unit));
+      if (e.target.closest('#f-more')) {
+        $('#f-more', sh).classList.toggle('open');
+        $('#f-extra', sh).classList.toggle('hidden');
         return;
       }
       const catBtn = e.target.closest('[data-cat]');
       if (catBtn) {
         cat = catBtn.dataset.cat;
+        catTouched = true;
         $$('#f-cats button', sh).forEach((c) => c.classList.toggle('on', c.dataset.cat === cat));
         return;
       }
       const x = e.target.closest('[data-x]');
       if (!x) return;
       const act = x.dataset.x;
+      if (act === 'cancel') { closeSheet(); return; }
       if (act === 'delete') { closeSheet(); Ops.removeItem(data.id); return; }
       if (act === 'missing') { closeSheet(); Ops.setStatus(data.id, 'missing'); buzz(); renderRoute(true); return; }
       if (act === 'restore') { closeSheet(); Ops.setStatus(data.id, 'pending'); renderRoute(true); return; }
-      if (act === 'save') {
-        const name = $('#f-iname', sh).value.trim();
-        if (!name) { $('#f-iname', sh).focus(); return; }
-        const fields = {
-          name,
-          qty: DB.parseNum(qtyInp.value) || 1,
-          unit, category: cat,
-          notes: $('#f-notes', sh).value.trim(),
-          estPrice: DB.parseNum($('#f-est', sh).value)
-        };
-        closeSheet();
-        if (isEdit) Ops.updateItem(data.id, fields);
-        else { Ops.addItem(fields); toast(`✔️ ${esc(name)} agregado`); }
-        renderRoute(true);
-      }
+      if (act === 'save') save();
     });
-    // los cambios de nombre re-detectan la categoría si no la tocaron a mano
-    let catTouched = isEdit;
-    $('#f-cats', sh).addEventListener('click', () => { catTouched = true; });
+
+    // el nombre re-detecta la categoría mientras no la elijan a mano
     $('#f-iname', sh).addEventListener('input', (e) => {
       if (catTouched) return;
       cat = DB.guessCategory(e.target.value);
       $$('#f-cats button', sh).forEach((c) => c.classList.toggle('on', c.dataset.cat === cat));
     });
+    $('#f-iname', sh).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
     if (!isEdit && !prefillName) setTimeout(() => $('#f-iname', sh).focus(), 300);
   }
 
   /* ------- precio al encontrar / editar precio ------- */
-  function openPriceSheet(itemId, { marking = false } = {}) {
+  function openPriceSheet(itemId) {
     const it = S.cart.items.find((i) => i.id === itemId);
     if (!it) return;
-    const suggested = it.price ?? it.estPrice ?? '';
     const sh = openSheet(`
-      <h2>${marking ? `🛒 ¡${esc(it.name)} al changuito!` : `💲 Precio de ${esc(it.name)}`}</h2>
+      <h2>💲 Precio de ${esc(it.name)}</h2>
       <p class="subtle">${qtyPrefix(it)} ${esc(it.name)}${it.notes ? ' · ' + esc(it.notes) : ''}</p>
       <div class="seg" style="margin-bottom:12px">
         <button class="${(it.priceMode || 'unit') === 'unit' ? 'on' : ''}" data-mode="unit">Precio por ${it.unit === 'u' ? 'unidad' : it.unit}</button>
         <button class="${it.priceMode === 'total' ? 'on' : ''}" data-mode="total">Total del renglón</button>
       </div>
       <div class="field">
-        <input id="f-price" type="text" inputmode="decimal" placeholder="0" value="${suggested !== '' ? suggested : ''}" autocomplete="off">
+        <input id="f-price" type="text" inputmode="decimal" placeholder="0" value="${it.price ?? it.estPrice ?? ''}" autocomplete="off">
       </div>
-      <p class="compare" id="price-preview" style="margin-bottom:14px"></p>
-      <div class="btnrow">
-        <button class="btn" data-x="skip">${marking ? 'Sin precio ahora' : 'Cancelar'}</button>
-        <button class="btn primary" data-x="ok">Guardar</button>
-      </div>`);
+      <p class="compare" id="price-preview" style="margin-bottom:6px"></p>`, {
+      cta: `
+        <button class="btn" data-x="skip">Cancelar</button>
+        <button class="btn primary" data-x="ok">Guardar</button>`
+    });
 
     let mode = it.priceMode || 'unit';
     const inp = $('#f-price', sh);
@@ -868,8 +974,13 @@
       const p = DB.parseNum(inp.value);
       const total = p == null ? null : (mode === 'total' ? p : DB.round2(p * it.qty));
       $('#price-preview', sh).textContent = total != null
-        ? `Este renglón: ${DB.money(total)}${mode === 'unit' && it.qty !== 1 ? ` (${DB.round2(it.qty)} × ${DB.money(p)})` : ''}`
-        : 'Podés dejarlo vacío y cargarlo después en la caja.';
+        ? `Este renglón: ${DB.money(total)}${mode === 'unit' && it.qty !== 1 ? ` (${DB.num(it.qty)} × ${DB.money(p)})` : ''}`
+        : 'Sin precio por ahora: se puede cargar en cualquier momento.';
+    };
+    const save = () => {
+      Ops.updateItem(it.id, { price: DB.parseNum(inp.value), priceMode: mode });
+      closeSheet();
+      renderRoute(true);
     };
     preview();
     inp.addEventListener('input', preview);
@@ -885,26 +996,9 @@
       const x = e.target.closest('[data-x]');
       if (!x) return;
       if (x.dataset.x === 'ok') save();
-      else { // sin precio / cancelar
-        if (marking) markFound(it.id, null, mode);
-        closeSheet();
-      }
+      else closeSheet();
     });
-    const save = () => {
-      const p = DB.parseNum(inp.value);
-      if (marking) markFound(it.id, p, mode);
-      else if (p != null) { Ops.updateItem(it.id, { price: p, priceMode: mode }); renderRoute(true); }
-      closeSheet();
-    };
     setTimeout(() => { inp.focus(); inp.select(); }, 300);
-  }
-
-  function markFound(id, price, mode) {
-    const fields = { status: 'found', statusBy: by() };
-    if (price != null) { fields.price = price; fields.priceMode = mode || 'unit'; }
-    Ops.updateItem(id, fields);
-    buzz(30);
-    renderRoute(true);
   }
 
   /* ------- descuento ------- */
@@ -921,11 +1015,11 @@
       <div class="field">
         <input id="f-disc" type="text" inputmode="decimal" placeholder="0" value="${d.value || ''}">
       </div>
-      <p class="compare" id="disc-preview" style="margin-bottom:14px"></p>
-      <div class="btnrow">
+      <p class="compare" id="disc-preview" style="margin-bottom:6px"></p>`, {
+      cta: `
         ${S.cart.discount ? '<button class="btn danger" data-x="clear">Quitar</button>' : '<button class="btn" data-x="cancel">Cancelar</button>'}
-        <button class="btn primary" data-x="ok">Aplicar</button>
-      </div>`);
+        <button class="btn primary" data-x="ok">Aplicar</button>`
+    });
     let mode = d.type;
     const inp = $('#f-disc', sh);
     const preview = () => {
@@ -983,14 +1077,7 @@
       const m = b.dataset.m;
       closeSheet();
       if (m === 'open') { nav(`#/cart/${cart.id}`); return; }
-      if (m === 'rename') {
-        if (inCart) openRenameSheet();
-        else {
-          const name = prompt('Nuevo nombre', cart.name);
-          if (name && name.trim()) { cart.name = name.trim().slice(0, 40); DB.upsertCart(cart); renderRoute(); }
-        }
-        return;
-      }
+      if (m === 'rename') { openRenameSheet(cart); return; }
       if (m === 'share') { openShareSheet(cart); return; }
       if (m === 'dup') {
         const copy = DB.upsertCart(DB.duplicateCart(cart));
@@ -1135,8 +1222,9 @@
       <div class="field">
         <input id="f-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off"
           style="text-transform:uppercase;text-align:center;font-size:24px;letter-spacing:.3em;font-weight:800" value="${esc(prefill)}">
-      </div>
-      <button class="btn primary" data-x="join">Entrar al carrito</button>`);
+      </div>`, {
+      cta: '<button class="btn primary" data-x="join">Entrar al carrito</button>'
+    });
     const go = () => joinByCode($('#f-code', sh).value.trim().toUpperCase());
     sh.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) go(); });
     $('#f-code', sh).addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -1270,8 +1358,17 @@
     'check': (d) => {
       const it = S.cart.items.find((i) => i.id === d.id);
       if (!it) return;
-      if (it.status === 'pending') openPriceSheet(it.id, { marking: true });
-      else { Ops.setStatus(it.id, 'pending'); renderRoute(true); }
+      if (it.status === 'pending') {
+        // sin ventanas: se tacha y aparece el campo de precio en la misma fila
+        Ops.setStatus(it.id, 'found');
+        buzz(30);
+        if (S.tab === 'pendientes') S.stickyFound.add(it.id);
+        renderRoute(true);
+      } else {
+        Ops.setStatus(it.id, 'pending');
+        S.stickyFound.delete(it.id);
+        renderRoute(true);
+      }
     },
     'edit-item': (d) => openItemSheet(d.id),
     'price-item': (d) => openPriceSheet(d.id),

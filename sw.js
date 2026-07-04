@@ -1,5 +1,5 @@
 /* Service worker de Changuito: deja la app disponible sin conexión. */
-const CACHE = 'changuito-v1';
+const CACHE = 'changuito-v2';
 const ASSETS = [
   './',
   './index.html',
