@@ -1442,8 +1442,41 @@
     if (!profile().name && !DB.getFlag('askedName')) setTimeout(() => openNameSheet(true), 600);
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
-      navigator.serviceWorker.register('sw.js').catch(() => { });
+      registerSW();
     }
+  }
+
+  /* Registro del service worker con actualización automática:
+     cuando se detecta una versión nueva, se activa y la página se recarga
+     una sola vez, así el usuario ve siempre lo último sin tener que abrir
+     y cerrar la app dos veces. */
+  function registerSW() {
+    let refreshing = false;
+    // Solo recargamos si ya había un service worker controlando la página
+    // (es una ACTUALIZACIÓN). En la primera visita no se recarga.
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        location.reload();
+      });
+    }
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      // buscar actualizaciones cada vez que la app vuelve al frente
+      const check = () => reg.update().catch(() => { });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      const promote = (worker) => {
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          // hay una versión nueva lista y ya había una controlando: activarla
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            worker.postMessage('skipWaiting');
+          }
+        });
+      };
+      if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage('skipWaiting');
+      reg.addEventListener('updatefound', () => promote(reg.installing));
+    }).catch(() => { });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

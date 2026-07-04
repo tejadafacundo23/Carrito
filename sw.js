@@ -1,5 +1,6 @@
-/* Service worker de Changuito: deja la app disponible sin conexión. */
-const CACHE = 'changuito-v2';
+/* Service worker de Changuito: deja la app disponible sin conexión
+   y garantiza que, con internet, siempre se vea la última versión. */
+const CACHE = 'changuito-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -30,37 +31,36 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+self.addEventListener('message', (e) => {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Firebase y demás van directo a la red
 
-  // El HTML y la config van red-primero para que las actualizaciones lleguen rápido.
-  const networkFirst = req.mode === 'navigate' || url.pathname.endsWith('firebase-config.js');
-  if (networkFirst) {
+  // Librerías grandes y estáticas (SDK de Firebase, íconos): caché primero.
+  const cacheFirst = url.pathname.includes('/vendor/') || url.pathname.includes('/icons/');
+  if (cacheFirst) {
     e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-          return res;
-        })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./index.html')))
+      caches.match(req).then((cached) => cached || fetch(req).then((res) => {
+        if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+        return res;
+      }))
     );
     return;
   }
 
-  // El resto: caché primero, actualizando en segundo plano.
+  // Todo lo demás (HTML, JS y CSS de la app, config, manifest): RED PRIMERO.
+  // Con internet siempre baja lo último; sin internet, usa la copia guardada.
   e.respondWith(
-    caches.match(req).then((cached) => {
-      const refresh = fetch(req)
-        .then((res) => {
-          if (res && res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
-          return res;
-        })
-        .catch(() => cached);
-      return cached || refresh;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+        return res;
+      })
+      .catch(() => caches.match(req).then((r) => r || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
 });
