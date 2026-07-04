@@ -58,6 +58,8 @@ Ese es el link que le pasás a tu familia y amigos 🎉. De ahí en adelante, ca
 
 ## 👥 Carritos compartidos en vivo (opcional)
 
+> ✅ **En este repositorio ya está activado** (proyecto `carrito-b8c4a`): al compartir un carrito aparece la opción **"Convertir en carrito en vivo"** y en la pantalla principal **"Unirme a un carrito"**. Lo de abajo queda como referencia por si alguien clona la app y quiere su propia nube.
+
 Sin configurar nada ya podés **enviar copias** de tus listas. Si además querés que **dos o más personas usen el mismo carrito a la vez** (ideal para dividirse el súper), activá la nube gratuita de Firebase una sola vez:
 
 1. Entrá a [console.firebase.google.com](https://console.firebase.google.com) con tu cuenta de Google → **Crear proyecto** (el nombre que quieras, sin Analytics).
@@ -65,7 +67,7 @@ Sin configurar nada ya podés **enviar copias** de tus listas. Si además queré
 3. **Compilación → Firestore Database → Crear base de datos** → empezar en *modo de producción* → elegí la región más cercana.
 4. En la pestaña **Reglas** de Firestore, pegá el contenido del archivo [`firestore.rules`](firestore.rules) de este repo y publicá.
 5. En ⚙️ **Configuración del proyecto → Tus apps → ícono Web `</>`** → registrá la app (cualquier apodo) y copiá el objeto `firebaseConfig`.
-6. Abrí el archivo [`firebase-config.js`](firebase-config.js) de este repo y reemplazá `window.FIREBASE_CONFIG = null;` por tu configuración:
+6. Abrí el archivo [`firebase-config.js`](firebase-config.js) de este repo y reemplazá `window.FIREBASE_CONFIG = null;` por tu configuración. ⚠️ Ojo: la consola de Firebase te muestra un código que empieza con `import { initializeApp }...` — **no copies eso entero**; copiá solo los datos de adentro de `firebaseConfig` y dejalos con este formato:
 
 ```js
 window.FIREBASE_CONFIG = {
@@ -98,6 +100,7 @@ js/cloud.js           → capa opcional de Firebase (carritos en vivo)
 js/app.js             → pantallas y lógica
 sw.js                 → service worker (modo sin conexión)
 firebase-config.js    → configuración opcional de la nube
+vendor/firebase/      → librería de Firebase incluida (no depende de CDNs)
 ```
 
 Para probar en la compu:

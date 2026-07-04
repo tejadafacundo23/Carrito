@@ -4,7 +4,9 @@
    Permite carritos compartidos EN VIVO entre varias personas.
    ============================================================ */
 const Cloud = (() => {
-  const CDN = 'https://www.gstatic.com/firebasejs/10.14.1';
+  // El SDK de Firebase viene incluido en la app (vendor/firebase), así no
+  // dependemos de ningún CDN externo y funciona igual sin conexión.
+  const CDN = new URL('vendor/firebase', document.baseURI).href;
   const available = !!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey);
 
   let ready = false, initPromise = null;

@@ -1,31 +1,15 @@
 /*
- * ⚙️ CONFIGURACIÓN DE LA NUBE (opcional)
+ * ⚙️ CONFIGURACIÓN DE LA NUBE · Carritos compartidos en vivo ACTIVADOS ✅
  *
- * La app funciona 100% sin tocar este archivo: tus carritos se guardan en tu
- * teléfono y podés compartir COPIAS por link o WhatsApp.
+ * Proyecto de Firebase: carrito-b8c4a
  *
- * Si además querés CARRITOS COMPARTIDOS EN VIVO (dos o más personas viendo el
- * mismo carrito y enterándose al instante cuando alguien agarra un producto),
- * seguí los pasos de la sección "Carritos compartidos en vivo" del README.md
- * (lleva ~10 minutos y es gratis) y pegá acá abajo la configuración de tu
- * proyecto de Firebase, así:
- *
- * window.FIREBASE_CONFIG = {
- *   apiKey: "AIza....",
- *   authDomain: "tu-proyecto.firebaseapp.com",
- *   projectId: "tu-proyecto",
- *   storageBucket: "tu-proyecto.appspot.com",
- *   messagingSenderId: "1234567890",
- *   appId: "1:1234567890:web:abc123"
- * };
+ * Nota: la consola de Firebase entrega un código con "import ... from" que
+ * es para apps con empaquetador. Esta app solo necesita el objeto de
+ * configuración expuesto en window.FIREBASE_CONFIG, como está acá abajo.
+ * (Estos datos son públicos por diseño; la seguridad la dan las reglas de
+ * Firestore del archivo firestore.rules.)
  */
-// Import the functions you need from the SDKs you need
-import { initializeApp } from "firebase/app";
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
-
-// Your web app's Firebase configuration
-const firebaseConfig = {
+window.FIREBASE_CONFIG = {
   apiKey: "AIzaSyDbxzJhkIPy4IpwaEKmToYBEVd5ydic6tg",
   authDomain: "carrito-b8c4a.firebaseapp.com",
   projectId: "carrito-b8c4a",
@@ -33,6 +17,3 @@ const firebaseConfig = {
   messagingSenderId: "41785363080",
   appId: "1:41785363080:web:2fa833e2bc12f2e0212d3d"
 };
-
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
