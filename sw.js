@@ -55,12 +55,15 @@ self.addEventListener('fetch', (e) => {
 
   // Todo lo demás (HTML, JS y CSS de la app, config, manifest): RED PRIMERO.
   // Con internet siempre baja lo último; sin internet, usa la copia guardada.
+  // ignoreSearch: la copia se guarda sin "?v=3", así el fallback offline la
+  // encuentra igual aunque la página pida el archivo versionado.
   e.respondWith(
     fetch(req)
       .then((res) => {
         if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       })
-      .catch(() => caches.match(req).then((r) => r || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
+      .catch(() => caches.match(req, { ignoreSearch: true })
+        .then((r) => r || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
 });
