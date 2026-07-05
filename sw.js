@@ -1,9 +1,10 @@
 /* Service worker de Changuito: deja la app disponible sin conexión
    y garantiza que, con internet, siempre se vea la última versión. */
-const CACHE = 'changuito-v3';
+const CACHE = 'changuito-v4';
 const ASSETS = [
   './',
   './index.html',
+  './privacy.html',
   './css/styles.css',
   './js/db.js',
   './js/cloud.js',

@@ -88,6 +88,12 @@ Cómo funciona: al compartir un carrito en vivo se genera un **código de 6 letr
 
 ---
 
+## 🏪 Publicar en Play Store / App Store
+
+Todo el material está preparado: seguí **[GUIA-TIENDAS.md](GUIA-TIENDAS.md)** paso a paso.
+Los textos de las fichas, capturas oficiales, gráfico de portada y la política de
+privacidad están en la carpeta [`store/`](store/) y en [`privacy.html`](privacy.html).
+
 ## 🧰 Para desarrollar
 
 Es una PWA de HTML/CSS/JS puro, **sin dependencias ni build**:

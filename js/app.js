@@ -751,7 +751,8 @@
       <p class="subtle">${firstRun
         ? 'Bienvenido a <b>Changuito</b>, tu app para armar las compras del súper. ¿Cómo te llamás? Se usa para los carritos compartidos.'
         : 'Así te van a ver los demás en los carritos compartidos.'}</p>
-      <div class="field"><input id="f-name" type="text" maxlength="24" placeholder="Tu nombre" value="${esc(profile().name)}"></div>`, {
+      <div class="field"><input id="f-name" type="text" maxlength="24" placeholder="Tu nombre" value="${esc(profile().name)}"></div>
+      <p class="subtle" style="margin:0"><a href="privacy.html" target="_blank" rel="noopener" style="color:var(--accent-text)">Política de privacidad</a></p>`, {
       cta: `
         ${firstRun ? '<button class="btn" data-x="skip">Después</button>' : '<button class="btn" data-x="skip">Cancelar</button>'}
         <button class="btn primary" data-x="ok">Guardar</button>`
@@ -1278,6 +1279,13 @@
      ================================================================ */
   async function handleImportHash() {
     const h = location.hash || '';
+    if (h === '#nuevo') {
+      // atajo "Nuevo carrito" del ícono de la app (manifest shortcuts)
+      history.replaceState(null, '', location.pathname + location.search + '#/');
+      renderRoute();
+      openNewCartSheet();
+      return true;
+    }
     if (h.startsWith('#add=')) {
       const data = h.slice(5);
       history.replaceState(null, '', location.pathname + location.search + '#/');
@@ -1439,7 +1447,10 @@
   async function init() {
     const imported = await handleImportHash();
     if (!imported) renderRoute();
-    if (!profile().name && !DB.getFlag('askedName')) setTimeout(() => openNameSheet(true), 600);
+    if (!profile().name && !DB.getFlag('askedName')) {
+      // no pisar otra hoja ya abierta (p. ej. el atajo "Nuevo carrito" o una invitación)
+      setTimeout(() => { if (!$('.sheet', sheetRoot())) openNameSheet(true); }, 600);
+    }
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
       registerSW();
