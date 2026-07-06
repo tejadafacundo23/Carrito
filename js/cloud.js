@@ -62,6 +62,8 @@ const Cloud = (() => {
       updatedAt: Date.now(),
       createdBy: uid,
       members: { [uid]: myName || 'Alguien' },
+      presence: { [uid]: Date.now() },
+      chat: [],
       items,
       discount: cart.discount || null,
       completedAt: cart.completedAt || null
@@ -82,6 +84,8 @@ const Cloud = (() => {
       discount: data.discount || null,
       completedAt: data.completedAt || null,
       members: data.members || {},
+      presence: data.presence || {},
+      chat: Array.isArray(data.chat) ? data.chat : [],
       createdBy: data.createdBy || null
     };
   }
@@ -116,7 +120,27 @@ const Cloud = (() => {
   const stamp = () => ({ updatedAt: Date.now() });
 
   async function join(code, myUid, name) {
-    await F.updateDoc(cartRef(code), { [`members.${myUid}`]: name || 'Alguien', ...stamp() });
+    await F.updateDoc(cartRef(code), {
+      [`members.${myUid}`]: name || 'Alguien',
+      [`presence.${myUid}`]: Date.now(),
+      ...stamp()
+    });
+  }
+
+  /* Presencia: cada quien actualiza su "última vez visto" cada tantos segundos.
+     No toca updatedAt para no re-dibujar el carrito por un simple latido. */
+  async function heartbeat(code, myUid) {
+    await F.updateDoc(cartRef(code), { [`presence.${myUid}`]: Date.now() });
+  }
+
+  async function clearPresence(code, myUid) {
+    await F.updateDoc(cartRef(code), { [`presence.${myUid}`]: F.deleteField() });
+  }
+
+  /* Chat del carrito: los mensajes viven en el documento y quedan hasta que
+     el carrito se elimine. No toca updatedAt (un mensaje no cambia la lista). */
+  async function sendMessage(code, msg) {
+    await F.updateDoc(cartRef(code), { chat: F.arrayUnion(msg) });
   }
 
   async function setItem(code, item) {
@@ -138,7 +162,11 @@ const Cloud = (() => {
   }
 
   async function leave(code, myUid) {
-    await F.updateDoc(cartRef(code), { [`members.${myUid}`]: F.deleteField(), ...stamp() });
+    await F.updateDoc(cartRef(code), {
+      [`members.${myUid}`]: F.deleteField(),
+      [`presence.${myUid}`]: F.deleteField(),
+      ...stamp()
+    });
   }
 
   async function destroy(code) {
@@ -148,6 +176,7 @@ const Cloud = (() => {
   return {
     available, init, genCode,
     createShared, fetchCart, watch, join,
+    heartbeat, clearPresence, sendMessage,
     setItem, patchItem, removeItem, setMeta, leave, destroy,
     get uid() { return uid; },
     get ready() { return ready; }

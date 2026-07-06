@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Changuito 🛒 · Listas para el súper</title>
   <meta name="description" content="Armá tus carritos de compras, marcá lo que vas encontrando y controlá el total en la caja. Solo o compartido con tu gente.">
-  <meta name="theme-color" content="#eef3f0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c110e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0b9d6c" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b9d6c" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/favicon.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -14,18 +14,50 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Changuito">
-  <link rel="stylesheet" href="css/styles.css?v=4">
+  <!-- CSS crítico del splash: inline para que se vea al instante, antes de bajar los estilos -->
+  <style>
+    #splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;
+      align-items:center;justify-content:center;gap:2px;
+      background:linear-gradient(160deg,#16c784 0%,#0b9d6c 55%,#04855c 100%);
+      color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+      transition:opacity .4s ease}
+    #splash.hide{opacity:0;pointer-events:none}
+    #splash .sp-logo{width:112px;height:112px;border-radius:28px;
+      box-shadow:0 18px 44px rgba(0,40,25,.35);animation:sp-pop .5s ease}
+    #splash .sp-name{font-size:34px;font-weight:800;letter-spacing:-.5px;margin-top:18px;
+      text-shadow:0 2px 10px rgba(0,40,25,.25)}
+    #splash .sp-slogan{font-size:15.5px;font-weight:600;opacity:.95}
+    #splash .sp-bar{margin-top:22px;width:132px;height:5px;border-radius:99px;
+      background:rgba(255,255,255,.28);overflow:hidden}
+    #splash .sp-bar i{display:block;height:100%;width:40%;border-radius:99px;background:#fff;
+      animation:sp-load 1s ease-in-out infinite}
+    @keyframes sp-pop{from{transform:scale(.7);opacity:0}to{transform:scale(1);opacity:1}}
+    @keyframes sp-load{0%{transform:translateX(-120%)}100%{transform:translateX(360%)}}
+    @media (prefers-reduced-motion:reduce){#splash .sp-logo,#splash .sp-bar i{animation:none}}
+  </style>
+  <link rel="stylesheet" href="css/styles.css?v=5">
 </head>
 <body>
+  <div id="splash">
+    <img class="sp-logo" src="icons/icon-192.png" alt="">
+    <div class="sp-name">Changuito</div>
+    <div class="sp-slogan">Tus listas para el súper</div>
+    <div class="sp-bar"><i></i></div>
+  </div>
+
   <div id="app"><div id="screen"></div></div>
   <div id="toasts" aria-live="polite"></div>
   <div id="sheet-root"></div>
+  <div id="overlay-root"></div>
+  <div id="drawer-root"></div>
+  <div id="chat-root"></div>
+  <div id="coach-root"></div>
 
   <!-- El ?v= fuerza a descargar la versión nueva aunque haya una guardada
        en caché de una versión anterior. Subilo al publicar cambios. -->
-  <script src="firebase-config.js?v=4"></script>
-  <script src="js/db.js?v=4"></script>
-  <script src="js/cloud.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="firebase-config.js?v=5"></script>
+  <script src="js/db.js?v=5"></script>
+  <script src="js/cloud.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

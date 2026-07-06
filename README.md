@@ -20,6 +20,10 @@ Armás tus carritos en casa, y en el súper vas marcando lo que encontrás, carg
   - 🔗 **Enviar una copia** de la lista por WhatsApp (cada uno la usa por su cuenta, sin configurar nada).
   - 💬 **Enviar como texto** simple.
   - 👥 **Carritos en vivo** (opcional): varias personas en el mismo carrito al mismo tiempo; cuando alguien agarra un producto, a los demás les aparece marcado al instante con un aviso de quién lo agregó.
+    - 🟢 **Presencia**: ves quién está en línea en el carrito, con un puntito verde y aviso cuando alguien se une.
+    - 💬 **Chat integrado**: mensajería entre quienes comparten el carrito; los mensajes quedan guardados hasta que se borra el carrito.
+- **Pantalla de carga** al abrir la app y al unirse a un carrito compartido (con avisos de error claros si algo falla).
+- **Tour de bienvenida** la primera vez, con globos y flechas que explican las funciones en pocos toques.
 - **Funciona sin conexión** (es una PWA): una vez instalada, anda aunque en el súper no haya señal.
 - **Modo oscuro automático** 🌙 y se instala como una app más en tu teléfono.
 

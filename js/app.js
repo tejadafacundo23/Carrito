@@ -23,13 +23,22 @@
     route: { view: 'home' },
     cart: null,            // carrito abierto (local o espejo del compartido)
     tab: 'lista',
-    watching: null,        // { code, unsub }
+    watching: null,        // { code, unsub, hb }
     prevShared: {},        // últimos items vistos por código (para avisos)
+    prevMembers: {},       // últimos miembros vistos por código (avisos de "se unió")
     deferredInstall: null,
     suggOpen: false,
     stickyFound: new Set(), // recién marcados en Pendientes: se quedan a la vista para cargar precio
-    lastTabKey: null
+    lastTabKey: null,
+    lastContentSig: null,  // firma del contenido del carrito compartido (evita re-dibujos por latidos)
+    chatOpen: false,
+    drawerOpen: false
   };
+
+  // Ventanas de presencia (en milisegundos)
+  const HEARTBEAT_MS = 20000;   // cada cuánto aviso "sigo acá"
+  const ONLINE_MS = 55000;      // se considera "en línea" si latió hace menos de esto
+  const PRESENCE_TICK = 12000;  // cada cuánto refresco los puntitos localmente
 
   const profile = () => DB.getProfile();
   const myName = () => profile().name || 'Alguien';
@@ -267,13 +276,23 @@
       createdAt: cart.createdAt, updatedAt: Date.now(),
       items: cart.items, discount: cart.discount || null,
       completedAt: cart.completedAt || null,
-      members: cart.members || {}, createdBy: cart.createdBy || null
+      members: cart.members || {}, createdBy: cart.createdBy || null,
+      presence: cart.presence || {}, chat: cart.chat || []
     };
     DB.upsertCart(stub);
   }
 
   function stopWatching() {
-    if (S.watching) { try { S.watching.unsub(); } catch { } S.watching = null; }
+    if (S.watching) {
+      try { S.watching.unsub(); } catch { }
+      if (S.watching.hb) clearInterval(S.watching.hb);
+      // avisar (best-effort) que me voy, para que a los demás se me apague el puntito
+      if (S.watching.code && Cloud.uid) Cloud.clearPresence(S.watching.code, Cloud.uid).catch(() => { });
+      S.watching = null;
+    }
+    if (S.chatOpen) closeChat();
+    if (S.drawerOpen) closeDrawer();
+    S.lastContentSig = null;
   }
 
   function diffSharedToasts(code, next) {
@@ -301,6 +320,9 @@
     try { await Cloud.init(); } catch { toast('⚠️ No se pudo conectar a la nube'); return; }
     const unsub = Cloud.watch(code, (cart) => {
       if (!cart) {
+        // el carrito fue eliminado para todos
+        if (S.chatOpen) closeChat();
+        if (S.drawerOpen) closeDrawer();
         stopWatching();
         DB.deleteCart(code);
         if (S.route.view === 'cart' && S.route.id === code) {
@@ -309,14 +331,26 @@
         }
         return;
       }
+      diffJoinToasts(code, cart);
       diffSharedToasts(code, cart);
       saveSharedStub(cart);
       if (S.route.view === 'cart' && S.route.id === code) {
         S.cart = cart;
-        renderRoute(true);
+        const sig = contentSig(cart);
+        if (sig !== S.lastContentSig) renderRoute(true);   // cambió el contenido: re-dibujo
+        // presencia y chat se actualizan siempre (son baratos y no roban foco)
+        updatePresenceBar();
+        updateChatUI();
+        if (S.drawerOpen) updateDrawer();
       }
     }, () => toast('⚠️ Problema de conexión con el carrito compartido'));
-    S.watching = { code, unsub };
+
+    // Latido de presencia: aviso "sigo acá" ahora y cada tantos segundos
+    Cloud.heartbeat(code, Cloud.uid).catch(() => { });
+    const hb = setInterval(() => {
+      if (document.visibilityState === 'visible') Cloud.heartbeat(code, Cloud.uid).catch(() => { });
+    }, HEARTBEAT_MS);
+    S.watching = { code, unsub, hb };
   }
 
   /* ---------------- Navegación ---------------- */
@@ -635,10 +669,6 @@
     const tabKey = `${cart.id}/${S.tab}`;
     if (S.lastTabKey !== tabKey) { S.stickyFound.clear(); S.lastTabKey = tabKey; }
 
-    const members = cart.shared && cart.members
-      ? Object.values(cart.members).map((n) => `<span class="m">${esc(n)}</span>`).join('')
-      : '';
-
     const tabs = [
       { id: 'lista', e: '📝', label: 'Lista' },
       { id: 'pendientes', e: '🔎', label: 'Pendientes', n: t.pending },
@@ -650,13 +680,14 @@
         <button class="iconbtn" data-act="back" aria-label="Volver">‹</button>
         <div class="title">
           <button class="name-btn" data-act="rename-cart">${esc(cart.name)}</button>
-          <small>${cart.shared ? `👥 compartido · código ${cart.shared}` : `${t.count} producto${t.count === 1 ? '' : 's'}`}${cart.completedAt ? ' · 🧾 finalizada' : ''}</small>
+          <small>${cart.shared ? `👥 código ${cart.shared}` : `${t.count} producto${t.count === 1 ? '' : 's'}`}${cart.completedAt ? ' · 🧾 finalizada' : ''}</small>
         </div>
-        <button class="iconbtn" data-act="share-cart" aria-label="Compartir">📤</button>
+        ${cart.shared
+          ? '<div id="presencebar" class="pbar"></div>'
+          : '<button class="iconbtn" data-act="share-cart" aria-label="Compartir">📤</button>'}
         <button class="iconbtn" data-act="cart-menu" data-id="${cart.id}" aria-label="Opciones">⋯</button>
       </div>
       <div class="content">
-        ${members ? `<div class="members">${members}</div>` : ''}
         ${S.tab === 'lista' ? tabLista(cart) : S.tab === 'pendientes' ? tabPendientes(cart) : tabCaja(cart)}
       </div>
       <div class="bottomdock">
@@ -698,6 +729,13 @@
         try { pi.setSelectionRange(keepP.pos, keepP.pos); } catch { }
       }
     }
+
+    if (cart.shared) {
+      updatePresenceBar();
+      S.lastContentSig = contentSig(cart);   // registra la firma para no re-dibujar por el eco de la nube
+    }
+    // tour del carrito la primera vez (cuando ya hay al menos un producto)
+    requestAnimationFrame(() => maybeCartTour());
   }
 
   /* ---------------- Autocompletar / alta rápida ---------------- */
@@ -745,7 +783,7 @@
      ================================================================ */
 
   /* ------- nombre de usuario ------- */
-  function openNameSheet(firstRun = false) {
+  function openNameSheet(firstRun = false, after = null) {
     const sh = openSheet(`
       <h2>${firstRun ? '¡Hola! 👋' : 'Tu nombre'}</h2>
       <p class="subtle">${firstRun
@@ -759,11 +797,16 @@
     });
     DB.setFlag('askedName');
     const done = (save) => {
+      let saved = false;
       if (save) {
-        DB.setName($('#f-name', sh).value);
-        toast(`¡Listo, ${esc(myName())}! 🛒`);
+        const v = $('#f-name', sh).value.trim();
+        DB.setName(v);
+        saved = !!v;
+        if (saved) toast(`¡Listo, ${esc(myName())}! 🛒`);
       }
       closeSheet();
+      if (after) after(saved);
+      else if (firstRun) setTimeout(maybeHomeTour, 350);
     };
     sh.addEventListener('click', (e) => {
       const b = e.target.closest('[data-x]');
@@ -1167,18 +1210,25 @@
   }
 
   async function convertToLive(cart) {
-    if (!profile().name) { openNameSheet(); toast('Poné tu nombre primero 😉'); return; }
-    toast('⏳ Creando carrito en vivo…');
+    if (!profile().name) {
+      openNameSheet(false, (saved) => {
+        if (saved) convertToLive(cart);
+        else toast('Necesitás poner tu nombre para compartir en vivo 😉');
+      });
+      return;
+    }
+    showLoader({ title: 'Creando carrito en vivo…', sub: 'Preparando la sincronización' });
     try {
       await Cloud.init();
       const code = await Cloud.createShared(cart, myName());
       DB.deleteCart(cart.id);
-      saveSharedStub({ ...cart, id: code, shared: code, members: { [Cloud.uid]: myName() }, createdBy: Cloud.uid });
+      saveSharedStub({ ...cart, id: code, shared: code, members: { [Cloud.uid]: myName() }, presence: { [Cloud.uid]: Date.now() }, chat: [], createdBy: Cloud.uid });
+      hideLoader();
       nav(`#/cart/${code}`);
       setTimeout(() => openInviteSheet(DB.getCart(code)), 350);
     } catch (err) {
       console.error(err);
-      toast('⚠️ No se pudo crear. Revisá la configuración de la nube.');
+      showLoaderError({ title: 'No se pudo crear el carrito en vivo', msg: friendlyError(err) });
     }
   }
 
@@ -1233,23 +1283,46 @@
   }
 
   async function joinByCode(code) {
+    code = (code || '').trim().toUpperCase();
     if (!code || code.length < 4) { toast('Ingresá el código completo'); return; }
     if (!Cloud.available) { closeSheet(); openCloudHowSheet(); return; }
     closeSheet();
-    if (!profile().name) { openNameSheet(); toast('Poné tu nombre primero 😉'); return; }
-    toast('⏳ Buscando carrito…');
+    // hace falta un nombre para que los demás sepan quién sos
+    if (!profile().name) {
+      openNameSheet(false, (saved) => {
+        if (saved) joinByCode(code);
+        else toast('Necesitás poner tu nombre para unirte 😉');
+      });
+      return;
+    }
+    // ya estoy en ese carrito
+    if (DB.getCart(code)) { nav(`#/cart/${code}`); return; }
+
+    showLoader({ title: 'Uniéndote al carrito…', sub: 'Conectando con la nube' });
     try {
       await Cloud.init();
       const cart = await Cloud.fetchCart(code);
-      if (!cart) { toast('❌ No hay ningún carrito con ese código'); return; }
+      if (!cart) {
+        showLoaderError({
+          title: 'No encontramos ese carrito',
+          msg: `No existe ningún carrito en vivo con el código ${code}. Fijate que esté bien escrito o pedí que te lo compartan de nuevo.`
+        });
+        return;
+      }
+      const creatorName = cart.members && cart.createdBy ? cart.members[cart.createdBy] : null;
+      updateLoaderText(
+        `Uniéndote al carrito${creatorName ? ' de <b>' + esc(creatorName) + '</b>' : ''}`,
+        `«${esc(cart.name)}»`
+      );
       await Cloud.join(code, Cloud.uid, myName());
       cart.members = { ...(cart.members || {}), [Cloud.uid]: myName() };
       saveSharedStub(cart);
+      hideLoader();
       toast(`✔️ Entraste a «${esc(cart.name)}»`);
       nav(`#/cart/${code}`);
     } catch (err) {
       console.error(err);
-      toast('⚠️ No se pudo entrar. Probá de nuevo.');
+      showLoaderError({ title: 'No pudimos entrar al carrito', msg: friendlyError(err) });
     }
   }
 
@@ -1348,7 +1421,7 @@
     'back': () => { nav('#/'); },
     'tab': (d) => { nav(`#/cart/${S.cart.id}/${d.tab}`); },
     'rename-cart': () => openRenameSheet(),
-    'share-cart': () => openShareSheet(S.cart),
+    'share-cart': () => { if (S.drawerOpen) closeDrawer(); openShareSheet(S.cart); },
     'add-go': () => quickAdd(),
     'sugg-new': () => quickAdd(),
     'sugg-details': () => {
@@ -1403,7 +1476,13 @@
       }
     },
     'reopen-cart': () => { Ops.setMeta({ completedAt: null }); renderRoute(true); },
-    'sheet-close': () => closeSheet()
+    'sheet-close': () => closeSheet(),
+    'open-drawer': () => openDrawer(),
+    'drawer-close': () => closeDrawer(),
+    'open-chat': () => openChat(),
+    'chat-close': () => closeChat(),
+    'drawer-from-chat': () => { closeChat(); setTimeout(openDrawer, 60); },
+    'loader-close': () => hideLoader()
   };
 
   document.addEventListener('click', (e) => {
@@ -1420,6 +1499,333 @@
       box.classList.add('hidden');
     }
   });
+
+  /* ================================================================
+     PANTALLA DE CARGA INICIAL (SPLASH)
+     ================================================================ */
+  const splashStart = Date.now();
+  function hideSplash() {
+    const sp = document.getElementById('splash');
+    if (!sp) return;
+    const wait = Math.max(0, 950 - (Date.now() - splashStart));
+    setTimeout(() => {
+      sp.classList.add('hide');
+      setTimeout(() => sp.remove(), 420);
+    }, wait);
+  }
+
+  /* ================================================================
+     OVERLAY DE CARGA (unirse / crear carrito en vivo) + errores
+     ================================================================ */
+  function showLoader({ title, sub }) {
+    const root = $('#overlay-root');
+    root.innerHTML = `
+      <div class="loadov">
+        <div class="loadov-card">
+          <img class="loadov-logo" src="icons/icon-192.png" alt="">
+          <div class="loadov-brand">Changuito</div>
+          <div class="loadov-spin"></div>
+          <div class="loadov-title">${title || ''}</div>
+          <div class="loadov-sub">${sub || ''}</div>
+        </div>
+      </div>`;
+    requestAnimationFrame(() => { const o = $('.loadov', root); if (o) o.classList.add('show'); });
+  }
+  function updateLoaderText(title, sub) {
+    const t = $('#overlay-root .loadov-title'); if (t) t.innerHTML = title || '';
+    const s = $('#overlay-root .loadov-sub'); if (s) s.innerHTML = sub || '';
+  }
+  function showLoaderError({ title, msg }) {
+    $('#overlay-root').innerHTML = `
+      <div class="loadov show">
+        <div class="loadov-card">
+          <img class="loadov-logo" src="icons/icon-192.png" alt="">
+          <div class="loadov-brand">Changuito</div>
+          <div class="loadov-err">😕</div>
+          <div class="loadov-title">${esc(title)}</div>
+          <div class="loadov-sub">${esc(msg)}</div>
+          <button class="btn primary" data-act="loader-close" style="margin-top:18px">Entendido</button>
+        </div>
+      </div>`;
+  }
+  function hideLoader() {
+    const root = $('#overlay-root'); const o = $('.loadov', root);
+    if (!o) { root.innerHTML = ''; return; }
+    o.classList.remove('show');
+    setTimeout(() => { const r = $('#overlay-root'); if (r) r.innerHTML = ''; }, 220);
+  }
+  function friendlyError(err) {
+    const code = String((err && (err.code || err.message)) || '').toLowerCase();
+    if (!navigator.onLine) return 'Parece que no tenés internet. Conectate y volvé a intentar.';
+    if (code.includes('permission')) return 'La nube rechazó el acceso al carrito. Pedile a quien te lo compartió que lo verifique.';
+    if (code.includes('unavailable') || code.includes('network') || code.includes('failed to')) return 'No se pudo conectar con la nube. Revisá tu internet e intentá de nuevo.';
+    return 'No se pudo conectar. Revisá tu internet e intentá de nuevo en un momento.';
+  }
+
+  /* ================================================================
+     PRESENCIA (quién está en línea) + AVISOS DE "SE UNIÓ"
+     ================================================================ */
+  function isOnline(cart, uid) {
+    if (uid === Cloud.uid) return true;           // uno mismo siempre está
+    const ls = cart && cart.presence && cart.presence[uid];
+    return !!ls && (Date.now() - ls) < ONLINE_MS;
+  }
+  function memberEntries(cart) {
+    const mem = cart.members || {};
+    const list = Object.entries(mem).map(([uid, name]) => ({
+      uid, name: name || 'Alguien', me: uid === Cloud.uid, online: isOnline(cart, uid)
+    }));
+    list.sort((a, b) => (b.online - a.online) || (b.me - a.me) || a.name.localeCompare(b.name));
+    return list;
+  }
+  function updatePresenceBar() {
+    const bar = $('#presencebar');
+    if (!bar || !S.cart || !S.cart.shared) return;
+    const list = memberEntries(S.cart);
+    const online = list.filter((m) => m.online).length;
+    const anyOther = list.some((m) => !m.me && m.online);
+    const unread = Math.max(0, (S.cart.chat ? S.cart.chat.length : 0) - getChatSeen(S.cart.shared));
+    bar.innerHTML = `
+      <button class="pbtn" data-act="open-drawer" aria-label="Quiénes están (${online} en línea)">
+        <span class="pdot ${anyOther ? 'on' : 'idle'}"></span>👥<span class="pnum">${online}</span>
+      </button>
+      <button class="pbtn chat" data-act="open-chat" aria-label="Chat del carrito">💬${unread ? `<span class="pb-badge">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`;
+  }
+  function diffJoinToasts(code, cart) {
+    const prev = S.prevMembers[code];
+    const me = Cloud.uid;
+    if (prev) {
+      for (const [uid, name] of Object.entries(cart.members || {})) {
+        if (uid !== me && !prev[uid]) { toast(`👋 ${esc(name || 'Alguien')} se unió al carrito`); buzz(25); }
+      }
+    }
+    S.prevMembers[code] = { ...(cart.members || {}) };
+  }
+
+  /* ================================================================
+     DRAWER LATERAL: quién está en el carrito
+     ================================================================ */
+  function openDrawer() {
+    if (!S.cart || !S.cart.shared) return;
+    S.drawerOpen = true;
+    const root = $('#drawer-root');
+    root.innerHTML = `
+      <div class="drawer-bd" data-act="drawer-close"></div>
+      <div class="drawer" role="dialog" aria-modal="true">
+        <div class="drawer-head">
+          <h3>👥 En este carrito</h3>
+          <button class="sheet-x" data-act="drawer-close" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="drawer-body" id="drawer-list"></div>
+        <div class="drawer-foot">
+          <button class="btn primary" data-act="open-chat">💬 Chat del carrito</button>
+          <button class="btn soft" data-act="share-cart">📤 Invitar a alguien</button>
+        </div>
+      </div>`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const bd = $('.drawer-bd', root), d = $('.drawer', root);
+      if (bd) bd.classList.add('show'); if (d) d.classList.add('show');
+    }));
+    updateDrawer();
+  }
+  function updateDrawer() {
+    const list = $('#drawer-list');
+    if (!list || !S.cart) return;
+    const entries = memberEntries(S.cart);
+    list.innerHTML = entries.map((m) => `
+      <button class="drawer-m" data-act="open-chat">
+        <span class="pdot ${m.online ? 'on' : 'off'}"></span>
+        <span class="dm-name">${esc(m.name)}${m.me ? ' <small>(vos)</small>' : ''}</span>
+        <span class="dm-status ${m.online ? 'on' : ''}">${m.online ? 'en línea' : 'desconectado'}</span>
+      </button>`).join('')
+      + `<p class="subtle" style="margin:14px 6px 0">Tocá a alguien o el botón de abajo para chatear. Los mensajes quedan guardados hasta que se borre el carrito.</p>`;
+  }
+  function closeDrawer() {
+    S.drawerOpen = false;
+    const root = $('#drawer-root'); if (!root) return;
+    const d = $('.drawer', root), bd = $('.drawer-bd', root);
+    if (d) d.classList.remove('show'); if (bd) bd.classList.remove('show');
+    setTimeout(() => { const r = $('#drawer-root'); if (r) r.innerHTML = ''; }, 220);
+  }
+
+  /* ================================================================
+     CHAT DEL CARRITO EN VIVO
+     ================================================================ */
+  const CHATSEEN = 'changuito.chatseen';
+  function getChatSeen(code) { try { return (JSON.parse(localStorage.getItem(CHATSEEN) || '{}'))[code] || 0; } catch { return 0; } }
+  function setChatSeen(code, n) { try { const o = JSON.parse(localStorage.getItem(CHATSEEN) || '{}'); o[code] = n; localStorage.setItem(CHATSEEN, JSON.stringify(o)); } catch { } }
+  function chatTime(ts) { try { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } }
+
+  function openChat() {
+    if (!S.cart || !S.cart.shared) return;
+    if (S.drawerOpen) closeDrawer();
+    S.chatOpen = true;
+    const root = $('#chat-root');
+    root.innerHTML = `
+      <div class="chat" role="dialog" aria-modal="true">
+        <div class="chat-head">
+          <button class="iconbtn plain" data-act="chat-close" aria-label="Cerrar chat">‹</button>
+          <div class="chat-title"><b>Chat del carrito</b><small id="chat-sub"></small></div>
+          <button class="iconbtn plain" data-act="drawer-from-chat" aria-label="Quiénes están">👥</button>
+        </div>
+        <div class="chat-msgs" id="chat-msgs"></div>
+        <form class="chat-composer" id="chat-form">
+          <input id="chat-input" type="text" maxlength="500" placeholder="Escribí un mensaje…" autocomplete="off" enterkeyhint="send">
+          <button class="chat-send" type="submit" aria-label="Enviar">➤</button>
+        </form>
+      </div>`;
+    requestAnimationFrame(() => { const c = $('.chat', root); if (c) c.classList.add('show'); });
+    $('#chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = $('#chat-input'); const t = inp.value; inp.value = '';
+      sendChat(t); inp.focus();
+    });
+    renderChatMessages(true);
+    updateChatHeader();
+    markChatSeen();
+    setTimeout(() => { const i = $('#chat-input'); if (i) i.focus(); }, 250);
+  }
+  function updateChatHeader() {
+    const sub = $('#chat-sub'); if (!sub || !S.cart) return;
+    const online = memberEntries(S.cart).filter((m) => m.online).length;
+    sub.textContent = `${S.cart.name} · ${online} en línea`;
+  }
+  function renderChatMessages(forceScroll) {
+    const box = $('#chat-msgs'); if (!box || !S.cart) return;
+    const msgs = S.cart.chat || [];
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+    if (!msgs.length) {
+      box.innerHTML = `<div class="chat-empty"><div class="big">💬</div><p>Todavía no hay mensajes.<br>Escribile a quien está comprando con vos.</p></div>`;
+      return;
+    }
+    const me = myUid();
+    box.innerHTML = msgs.map((m, i) => {
+      const mine = m.uid === me || (Cloud.uid && m.uid === Cloud.uid);
+      const showName = !mine && (i === 0 || msgs[i - 1].uid !== m.uid);
+      return `<div class="cmsg ${mine ? 'mine' : 'their'}">
+        ${showName ? `<div class="cmsg-name">${esc(m.name || 'Alguien')}</div>` : ''}
+        <div class="cmsg-bubble">${esc(m.text)}<span class="cmsg-time">${chatTime(m.at)}</span></div>
+      </div>`;
+    }).join('');
+    if (forceScroll || nearBottom) box.scrollTop = box.scrollHeight;
+  }
+  function markChatSeen() {
+    if (S.cart && S.cart.shared) { setChatSeen(S.cart.shared, (S.cart.chat || []).length); updatePresenceBar(); }
+  }
+  function updateChatUI() {
+    if (S.chatOpen) { renderChatMessages(false); updateChatHeader(); markChatSeen(); }
+    else updatePresenceBar();
+  }
+  function closeChat() {
+    S.chatOpen = false;
+    const root = $('#chat-root'); if (!root) return;
+    const c = $('.chat', root);
+    if (c) c.classList.remove('show');
+    setTimeout(() => { const r = $('#chat-root'); if (r) r.innerHTML = ''; }, 220);
+    updatePresenceBar();
+  }
+  async function sendChat(text) {
+    text = (text || '').trim();
+    if (!text || !S.cart || !S.cart.shared) return;
+    const msg = { id: DB.uid(10), uid: myUid(), name: myName(), text: text.slice(0, 500), at: Date.now() };
+    S.cart.chat = [...(S.cart.chat || []), msg];   // optimista: se ve al instante
+    renderChatMessages(true); markChatSeen();
+    try { await Cloud.sendMessage(S.cart.shared, msg); }
+    catch (err) { console.error(err); toast('⚠️ No se pudo enviar el mensaje'); }
+  }
+
+  /* ================================================================
+     FIRMA DEL CONTENIDO (para no re-dibujar por latidos/mensajes)
+     ================================================================ */
+  function contentSig(cart) {
+    return JSON.stringify({
+      n: cart.name, d: cart.discount, c: cart.completedAt, m: cart.members,
+      it: (cart.items || []).map((i) => [i.id, i.name, i.qty, i.unit, i.category, i.notes, i.status, i.price, i.priceMode, i.estPrice, (i.statusBy && i.statusBy.name) || ''])
+    });
+  }
+
+  /* ================================================================
+     TOUR DE BIENVENIDA (globos con flecha, una sola vez)
+     ================================================================ */
+  function startTour(steps, doneFlag) {
+    const root = $('#coach-root');
+    const list = steps.map((s) => ({ ...s, el: $(s.sel) })).filter((s) => s.el);
+    if (!list.length) { if (doneFlag) DB.setFlag(doneFlag); return; }
+    let i = 0;
+    root.innerHTML = `
+      <div class="coach">
+        <div class="coach-hole"></div>
+        <div class="coach-tip">
+          <div class="coach-arrow"></div>
+          <div class="coach-txt"></div>
+          <div class="coach-nav">
+            <button class="coach-skip" data-c="skip">Saltar</button>
+            <span class="coach-dots"></span>
+            <button class="coach-next" data-c="next">Siguiente</button>
+          </div>
+        </div>
+      </div>`;
+    const coach = $('.coach', root), hole = $('.coach-hole', root), tip = $('.coach-tip', root),
+      arrow = $('.coach-arrow', root), txt = $('.coach-txt', root), dots = $('.coach-dots', root), next = $('.coach-next', root);
+    function place() {
+      const s = list[i]; const el = $(s.sel) || s.el;
+      if (!el) { advance(); return; }
+      try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch { }
+      requestAnimationFrame(() => {
+        const r = el.getBoundingClientRect(); const pad = 8;
+        hole.style.left = (r.left - pad) + 'px'; hole.style.top = (r.top - pad) + 'px';
+        hole.style.width = (r.width + pad * 2) + 'px'; hole.style.height = (r.height + pad * 2) + 'px';
+        txt.innerHTML = `<h4>${esc(s.title)}</h4><p>${esc(s.text)}</p>`;
+        next.textContent = i === list.length - 1 ? '¡Listo!' : 'Siguiente';
+        dots.innerHTML = list.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('');
+        const vw = innerWidth, vh = innerHeight, tw = Math.min(300, vw - 28);
+        tip.style.width = tw + 'px';
+        tip.style.left = Math.max(12, Math.min(vw - tw - 12, r.left + r.width / 2 - tw / 2)) + 'px';
+        const th = tip.offsetHeight;
+        const below = r.top < vh * 0.5;
+        if (below) { tip.style.top = (r.bottom + 16) + 'px'; arrow.className = 'coach-arrow up'; }
+        else { tip.style.top = Math.max(12, r.top - 16 - th) + 'px'; arrow.className = 'coach-arrow down'; }
+        const tipLeft = parseFloat(tip.style.left);
+        arrow.style.left = Math.max(18, Math.min(tw - 18, r.left + r.width / 2 - tipLeft)) + 'px';
+      });
+    }
+    function advance() { if (i >= list.length - 1) end(); else { i++; place(); } }
+    function end() { root.innerHTML = ''; if (doneFlag) DB.setFlag(doneFlag); window.removeEventListener('resize', place); }
+    coach.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-c]');
+      if (b && b.dataset.c === 'skip') { end(); return; }
+      advance();
+    });
+    window.addEventListener('resize', place);
+    place();
+  }
+  function homeSteps() {
+    const steps = [{ sel: '.fab', title: 'Creá tu primer carrito', text: 'Tocá acá para armar una lista nueva del súper.' }];
+    if ($('[data-act="join-code"]')) steps.push({ sel: '[data-act="join-code"]', title: '¿Te compartieron uno?', text: 'Entrá a un carrito en vivo con el código que te pasaron.' });
+    return steps;
+  }
+  function cartSteps() {
+    const steps = [{ sel: '.addbar .box', title: 'Agregá productos', text: 'Escribí lo que necesitás y tocá +. La app le pone la categoría sola.' }];
+    if ($('.item .check')) steps.push({ sel: '.item .check', title: 'Marcá lo que encontrás', text: 'Tocá el círculo: el producto se tacha y podés anotar el precio ahí mismo.' });
+    if ($('.item .edit')) steps.push({ sel: '.item .edit', title: 'Editá o sacá', text: 'Con el lápiz cambiás cantidad, marca o lo borrás.' });
+    steps.push({ sel: '.tabbar', title: 'Pendientes y Caja', text: 'En Pendientes ves lo que falta; en Caja, el total con descuentos.' });
+    if ($('[data-act="share-cart"]')) steps.push({ sel: '[data-act="share-cart"]', title: 'Compartilo en vivo', text: 'Invitá a tu familia: ven el mismo carrito al instante y pueden chatear.' });
+    return steps;
+  }
+  function overlaysOpen() {
+    return !!($('.sheet', sheetRoot()) || $('.coach', $('#coach-root')) || $('.loadov', $('#overlay-root')) || S.chatOpen || S.drawerOpen);
+  }
+  function maybeHomeTour() {
+    if (DB.getFlag('tourHome') || S.route.view !== 'home' || overlaysOpen()) return;
+    startTour(homeSteps(), 'tourHome');
+  }
+  function maybeCartTour() {
+    if (DB.getFlag('tourCart')) return;
+    if (!(S.cart && S.route.view === 'cart' && S.tab === 'lista')) return;
+    if (!(S.cart.items && S.cart.items.length)) return;   // esperamos a que haya al menos 1 producto
+    if (overlaysOpen()) return;
+    startTour(cartSteps(), 'tourCart');
+  }
 
   /* ================================================================
      UTILIDADES DE PLATAFORMA
@@ -1447,10 +1853,22 @@
   async function init() {
     const imported = await handleImportHash();
     if (!imported) renderRoute();
+    hideSplash();
     if (!profile().name && !DB.getFlag('askedName')) {
       // no pisar otra hoja ya abierta (p. ej. el atajo "Nuevo carrito" o una invitación)
       setTimeout(() => { if (!$('.sheet', sheetRoot())) openNameSheet(true); }, 600);
+    } else {
+      setTimeout(maybeHomeTour, 700);
     }
+
+    // refresco periódico de los puntitos: si alguien deja de latir, se apaga solo
+    setInterval(() => {
+      if (S.cart && S.cart.shared && S.route.view === 'cart') {
+        updatePresenceBar();
+        if (S.chatOpen) updateChatHeader();
+        if (S.drawerOpen) updateDrawer();
+      }
+    }, PRESENCE_TICK);
 
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
       registerSW();
