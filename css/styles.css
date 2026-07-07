@@ -570,3 +570,46 @@ input, select, textarea { font-size: 16px; } /* evita el zoom de iOS al enfocar 
 .coach-arrow { position: absolute; width: 0; height: 0; }
 .coach-arrow.up { top: -9px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 9px solid var(--card); }
 .coach-arrow.down { bottom: -9px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-top: 9px solid var(--card); }
+
+/* ---------- Buscador + filtro de la lista ---------- */
+.listtools { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.searchbox {
+  flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0;
+  background: var(--card); border: 1.5px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 12px;
+}
+.searchbox .si { font-size: 14px; opacity: .7; flex: 0 0 auto; }
+.searchbox input { flex: 1; border: 0; background: none; outline: none; min-width: 0; font-size: 15px; }
+.searchbox .sclear {
+  width: 26px; height: 26px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--card-2); color: var(--muted); font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.filterbtn {
+  width: 46px; height: 42px; border-radius: 12px; flex: 0 0 auto; position: relative;
+  background: var(--card); box-shadow: var(--shadow); color: var(--text); font-size: 18px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.filterbtn:active { transform: scale(.94); }
+.filterbtn.on { background: var(--accent-soft); color: var(--accent-text); }
+.filterbtn.on::after {
+  content: ''; position: absolute; top: 6px; right: 6px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+}
+
+/* ---------- Botón de chat flotante y arrastrable ---------- */
+.chatfab {
+  position: fixed; z-index: 45; width: 54px; height: 54px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-size: 24px;
+  box-shadow: 0 6px 18px rgba(8, 130, 90, .5);
+  display: inline-flex; align-items: center; justify-content: center;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  transition: transform .12s;
+}
+.chatfab:active { transform: scale(.94); }
+.chatfab.drag { transform: scale(1.1); box-shadow: 0 12px 30px rgba(8, 130, 90, .6); }
+.chatfab .cf-badge {
+  position: absolute; top: -3px; right: -3px; display: none;
+  background: var(--danger); color: #fff; font-size: 11px; font-weight: 800;
+  border-radius: 999px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px;
+  box-shadow: 0 0 0 2px var(--bg);
+}

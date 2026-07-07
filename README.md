@@ -12,6 +12,7 @@ Armás tus carritos en casa, y en el súper vas marcando lo que encontrás, carg
 - **Productos con detalle**: nombre, cantidad, unidad (u, kg, g, L…), marca/aclaraciones y precio estimado.
 - **Categorías automáticas** 🥦🥩🥛: la app adivina la categoría (verdulería, lácteos, limpieza…) y agrupa la lista como si recorrieras las góndolas.
 - **Autocompletado con memoria**: recuerda lo que compraste otras veces, con su último precio.
+- **Buscador y filtros** para listas largas: buscá un producto por nombre, ordená por góndola / A-Z / precio / cantidad, o mostrá una sola categoría.
 - **Modo compra**: tocás el círculo cuando encontrás un producto → cargás cuánto costó → la app suma y multiplica todo sola.
 - **"No había" 🚫**: los productos que el súper no tenía quedan tachados (y podés volverlos a pendiente).
 - **Pestaña Pendientes 🔎**: para listas largas, ves solo lo que te falta encontrar, agrupado por góndola.
@@ -21,7 +22,7 @@ Armás tus carritos en casa, y en el súper vas marcando lo que encontrás, carg
   - 💬 **Enviar como texto** simple.
   - 👥 **Carritos en vivo** (opcional): varias personas en el mismo carrito al mismo tiempo; cuando alguien agarra un producto, a los demás les aparece marcado al instante con un aviso de quién lo agregó.
     - 🟢 **Presencia**: ves quién está en línea en el carrito, con un puntito verde y aviso cuando alguien se une.
-    - 💬 **Chat integrado**: mensajería entre quienes comparten el carrito; los mensajes quedan guardados hasta que se borra el carrito.
+    - 💬 **Chat integrado**: mensajería entre quienes comparten el carrito, con un botón flotante redondo que podés arrastrar a la esquina que quieras; los mensajes quedan guardados hasta que se borra el carrito.
 - **Pantalla de carga** al abrir la app y al unirse a un carrito compartido (con avisos de error claros si algo falla).
 - **Tour de bienvenida** la primera vez, con globos y flechas que explican las funciones en pocos toques.
 - **Funciona sin conexión** (es una PWA): una vez instalada, anda aunque en el súper no haya señal.

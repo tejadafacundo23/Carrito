@@ -32,7 +32,9 @@
     lastTabKey: null,
     lastContentSig: null,  // firma del contenido del carrito compartido (evita re-dibujos por latidos)
     chatOpen: false,
-    drawerOpen: false
+    drawerOpen: false,
+    filter: { q: '', sort: 'cat', cat: 'all' }, // buscador/orden/categoría de la lista
+    filterCartId: null
   };
 
   // Ventanas de presencia (en milisegundos)
@@ -340,6 +342,7 @@
         if (sig !== S.lastContentSig) renderRoute(true);   // cambió el contenido: re-dibujo
         // presencia y chat se actualizan siempre (son baratos y no roban foco)
         updatePresenceBar();
+        updateChatFab();
         updateChatUI();
         if (S.drawerOpen) updateDrawer();
       }
@@ -471,6 +474,7 @@
           ${showDone ? done.map(cartCard).join('') : ''}` : ''}
       </div>
       <button class="fab" data-act="new-cart"><span class="plus">+</span> Nuevo carrito</button>`;
+    updateChatFab();   // sin carrito abierto no va el botón flotante de chat
   }
 
   /* ================================================================
@@ -530,8 +534,57 @@
       ${g.items.map((it) => itemRow(it, opts)).join('')}`).join('');
   }
 
+  const SORT_LABELS = { cat: '🛒 Por góndola', az: '🔤 A → Z', price: '💲 Precio', qty: '🔢 Cantidad' };
+  function sortItems(items, sort) {
+    const arr = items.slice();
+    if (sort === 'az') arr.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    else if (sort === 'price') arr.sort((a, b) => DB.lineTotal(b).amount - DB.lineTotal(a).amount);
+    else if (sort === 'qty') arr.sort((a, b) => b.qty - a.qty);
+    return arr;
+  }
+
   function tabLista(cart) {
-    const items = cart.items;
+    const f = S.filter;
+    const q = DB.normName(f.q);
+    let items = cart.items.slice();
+    if (f.cat !== 'all') items = items.filter((i) => (i.category || 'otros') === f.cat);
+    if (q) items = items.filter((i) => DB.normName(i.name).includes(q) || DB.normName(i.notes).includes(q));
+    const filterActive = f.sort !== 'cat' || f.cat !== 'all';
+
+    // barra de buscar + filtrar (aparece cuando hay varios productos)
+    const tools = cart.items.length >= 3 ? `
+      <div class="listtools">
+        <div class="searchbox">
+          <span class="si">🔍</span>
+          <input id="listsearch" type="text" placeholder="Buscar en la lista…" autocomplete="off" enterkeyhint="search" value="${esc(f.q)}">
+          ${f.q ? '<button class="sclear" data-act="list-search-clear" aria-label="Limpiar búsqueda">✕</button>' : ''}
+        </div>
+        <button class="filterbtn ${filterActive ? 'on' : ''}" data-act="list-filter" aria-label="Ordenar y filtrar">⇅</button>
+      </div>` : '';
+
+    let body;
+    if (!cart.items.length) {
+      body = `
+        <div class="empty">
+          <div class="big">📝</div>
+          <h3>Lista vacía</h3>
+          <p>Escribí arriba lo que tenés que comprar: “leche”, “2 kg de milanesas”, lo que sea.</p>
+        </div>`;
+    } else if (!items.length) {
+      body = `
+        <div class="empty">
+          <div class="big">🔍</div>
+          <h3>Sin resultados</h3>
+          <p>Ningún producto coincide con lo que buscás${f.cat !== 'all' ? ' en esta categoría' : ''}.</p>
+          <button class="btn soft small" data-act="list-clear" style="margin:14px auto 0">Limpiar filtros</button>
+        </div>`;
+    } else if (f.sort === 'cat') {
+      body = renderGroups(items);
+    } else {
+      body = `<div class="group-title"><span>⇅</span> ${SORT_LABELS[f.sort]}${f.cat !== 'all' ? ' · ' + esc(DB.catById(f.cat).name) : ''}</div>`
+        + sortItems(items, f.sort).map((it) => itemRow(it)).join('');
+    }
+
     return `
       <div class="addbar">
         <div class="box">
@@ -539,13 +592,9 @@
           <button class="go" data-act="add-go" aria-label="Agregar">+</button>
         </div>
         <div id="suggest" class="suggest hidden"></div>
+        ${tools}
       </div>
-      ${items.length ? renderGroups(items) : `
-        <div class="empty">
-          <div class="big">📝</div>
-          <h3>Lista vacía</h3>
-          <p>Escribí arriba lo que tenés que comprar: “leche”, “2 kg de milanesas”, lo que sea.</p>
-        </div>`}`;
+      ${body}`;
   }
 
   function tabPendientes(cart) {
@@ -664,7 +713,11 @@
     const ae = document.activeElement;
     const keepP = ae && ae.classList && ae.classList.contains('pinline')
       ? { pid: ae.dataset.pid, value: ae.value, pos: ae.selectionStart } : null;
+    const searchFocus = ae && ae.id === 'listsearch';
+    const searchPos = searchFocus ? ae.selectionStart : null;
 
+    // al abrir otro carrito, se reinicia el buscador/orden
+    if (S.filterCartId !== cart.id) { S.filter = { q: '', sort: 'cat', cat: 'all' }; S.filterCartId = cart.id; }
     // al cambiar de pestaña se limpia la lista de "recién marcados" de Pendientes
     const tabKey = `${cart.id}/${S.tab}`;
     if (S.lastTabKey !== tabKey) { S.stickyFound.clear(); S.lastTabKey = tabKey; }
@@ -714,6 +767,13 @@
         if (e.key === 'Enter') { e.preventDefault(); quickAdd(); }
       });
       if (addVal) renderSuggest();
+
+      // buscador de la lista
+      const ls = $('#listsearch');
+      if (ls) {
+        ls.addEventListener('input', () => { S.filter.q = ls.value; renderCartScreen(); });
+        if (searchFocus) { ls.focus(); try { ls.setSelectionRange(searchPos, searchPos); } catch { } }
+      }
     }
 
     // campos de precio dentro de cada fila
@@ -734,6 +794,7 @@
       updatePresenceBar();
       S.lastContentSig = contentSig(cart);   // registra la firma para no re-dibujar por el eco de la nube
     }
+    updateChatFab();
     // tour del carrito la primera vez (cuando ya hay al menos un producto)
     requestAnimationFrame(() => maybeCartTour());
   }
@@ -1092,6 +1153,42 @@
       closeSheet(); renderRoute(true);
     });
     setTimeout(() => inp.focus(), 300);
+  }
+
+  /* ------- ordenar y filtrar la lista ------- */
+  function openListFilterSheet() {
+    const f = S.filter;
+    const sorts = [['cat', SORT_LABELS.cat], ['az', SORT_LABELS.az], ['price', SORT_LABELS.price], ['qty', SORT_LABELS.qty]];
+    const cats = [['all', '🛒 Todas']].concat(DB.CATEGORIES.map((c) => [c.id, `${c.e} ${c.name}`]));
+    const sh = openSheet(`
+      <h2>Ordenar y filtrar</h2>
+      <div class="field">
+        <label>Ordenar por</label>
+        <div class="chips" id="fsort">
+          ${sorts.map(([v, l]) => `<button class="chip ${f.sort === v ? 'on' : ''}" data-sort="${v}">${esc(l)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field">
+        <label>Mostrar categoría</label>
+        <div class="chips" id="fcat">
+          ${cats.map(([v, l]) => `<button class="chip ${f.cat === v ? 'on' : ''}" data-cat="${v}">${esc(l)}</button>`).join('')}
+        </div>
+      </div>`, {
+      cta: `
+        <button class="btn" data-x="clear">Limpiar</button>
+        <button class="btn primary" data-x="done">Listo</button>`
+    });
+    sh.addEventListener('click', (e) => {
+      const s = e.target.closest('[data-sort]');
+      if (s) { f.sort = s.dataset.sort; $$('#fsort .chip', sh).forEach((b) => b.classList.toggle('on', b.dataset.sort === f.sort)); renderCartScreen(); return; }
+      const c = e.target.closest('[data-cat]');
+      if (c) { f.cat = c.dataset.cat; $$('#fcat .chip', sh).forEach((b) => b.classList.toggle('on', b.dataset.cat === f.cat)); renderCartScreen(); return; }
+      const x = e.target.closest('[data-x]');
+      if (!x) return;
+      if (x.dataset.x === 'clear') S.filter = { q: '', sort: 'cat', cat: 'all' };
+      closeSheet();
+      renderCartScreen();
+    });
   }
 
   /* ------- menú del carrito ------- */
@@ -1467,6 +1564,9 @@
       if (it) openPriceSheet(it.id);
     },
     'discount': () => openDiscountSheet(),
+    'list-filter': () => openListFilterSheet(),
+    'list-search-clear': () => { S.filter.q = ''; renderCartScreen(); const ls = $('#listsearch'); if (ls) ls.focus(); },
+    'list-clear': () => { S.filter = { q: '', sort: 'cat', cat: 'all' }; renderCartScreen(); },
     'share-summary': () => shareSummary(),
     'finish-cart': async () => {
       if (await confirmSheet({ title: '¿Finalizar la compra?', msg: 'El carrito pasa a “compras anteriores”. Podés reabrirlo o duplicarlo cuando quieras.', okLabel: 'Finalizar', danger: false })) {
@@ -1584,12 +1684,68 @@
     const list = memberEntries(S.cart);
     const online = list.filter((m) => m.online).length;
     const anyOther = list.some((m) => !m.me && m.online);
-    const unread = Math.max(0, (S.cart.chat ? S.cart.chat.length : 0) - getChatSeen(S.cart.shared));
     bar.innerHTML = `
       <button class="pbtn" data-act="open-drawer" aria-label="Quiénes están (${online} en línea)">
         <span class="pdot ${anyOther ? 'on' : 'idle'}"></span>👥<span class="pnum">${online}</span>
-      </button>
-      <button class="pbtn chat" data-act="open-chat" aria-label="Chat del carrito">💬${unread ? `<span class="pb-badge">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`;
+      </button>`;
+  }
+
+  /* ---------------- Botón de chat FLOTANTE y arrastrable ---------------- */
+  const CHATFAB = 'changuito.chatfab';
+  function getFabPos() { try { return JSON.parse(localStorage.getItem(CHATFAB) || 'null'); } catch { return null; } }
+  function setFabPos(p) { try { localStorage.setItem(CHATFAB, JSON.stringify(p)); } catch { } }
+  function positionFab(fab) {
+    const pos = getFabPos() || { side: 'right', top: 0.66 };
+    const vh = innerHeight, vw = innerWidth, margin = 14;
+    const topMin = 66, topMax = vh - 150;
+    let top = pos.top <= 1 ? pos.top * vh : pos.top;
+    top = Math.max(topMin, Math.min(topMax, top));
+    fab.style.top = top + 'px';
+    if (pos.side === 'left') { fab.style.left = margin + 'px'; fab.style.right = 'auto'; }
+    else { fab.style.right = margin + 'px'; fab.style.left = 'auto'; }
+  }
+  function attachFabDrag(fab) {
+    let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+    fab.addEventListener('pointerdown', (e) => {
+      dragging = true; moved = false;
+      const r = fab.getBoundingClientRect(); ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+      try { fab.setPointerCapture(e.pointerId); } catch { }
+      fab.classList.add('drag'); fab.style.transition = 'none';
+    });
+    fab.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
+      fab.style.left = (ox + dx) + 'px'; fab.style.right = 'auto'; fab.style.top = (oy + dy) + 'px';
+    });
+    const endDrag = () => {
+      if (!dragging) return; dragging = false;
+      fab.classList.remove('drag'); fab.style.transition = '';
+      if (!moved) { openChat(); return; }
+      const r = fab.getBoundingClientRect(), vh = innerHeight, vw = innerWidth;
+      const side = (r.left + r.width / 2) < vw / 2 ? 'left' : 'right';
+      const top = Math.max(66, Math.min(vh - 150, r.top));
+      setFabPos({ side, top: top / vh });
+      positionFab(fab);
+    };
+    fab.addEventListener('pointerup', endDrag);
+    fab.addEventListener('pointercancel', endDrag);
+  }
+  function updateChatFab() {
+    const root = $('#chatfab-root'); if (!root) return;
+    const show = S.cart && S.cart.shared && S.route.view === 'cart' && !S.chatOpen;
+    if (!show) { root.innerHTML = ''; return; }
+    let fab = $('#chatfab');
+    if (!fab) {
+      root.innerHTML = '<button id="chatfab" class="chatfab" aria-label="Chat del carrito">💬<span class="cf-badge"></span></button>';
+      fab = $('#chatfab');
+      attachFabDrag(fab);
+      positionFab(fab);
+    }
+    const unread = Math.max(0, (S.cart.chat ? S.cart.chat.length : 0) - getChatSeen(S.cart.shared));
+    const badge = $('.cf-badge', fab);
+    if (unread) { badge.textContent = unread > 9 ? '9+' : unread; badge.style.display = 'block'; }
+    else { badge.style.display = 'none'; }
   }
   function diffJoinToasts(code, cart) {
     const prev = S.prevMembers[code];
@@ -1683,6 +1839,7 @@
     renderChatMessages(true);
     updateChatHeader();
     markChatSeen();
+    updateChatFab();   // oculta el botón flotante mientras el chat está abierto
     setTimeout(() => { const i = $('#chat-input'); if (i) i.focus(); }, 250);
   }
   function updateChatHeader() {
@@ -1710,11 +1867,11 @@
     if (forceScroll || nearBottom) box.scrollTop = box.scrollHeight;
   }
   function markChatSeen() {
-    if (S.cart && S.cart.shared) { setChatSeen(S.cart.shared, (S.cart.chat || []).length); updatePresenceBar(); }
+    if (S.cart && S.cart.shared) { setChatSeen(S.cart.shared, (S.cart.chat || []).length); updatePresenceBar(); updateChatFab(); }
   }
   function updateChatUI() {
     if (S.chatOpen) { renderChatMessages(false); updateChatHeader(); markChatSeen(); }
-    else updatePresenceBar();
+    else { updatePresenceBar(); updateChatFab(); }
   }
   function closeChat() {
     S.chatOpen = false;
@@ -1723,6 +1880,7 @@
     if (c) c.classList.remove('show');
     setTimeout(() => { const r = $('#chat-root'); if (r) r.innerHTML = ''; }, 220);
     updatePresenceBar();
+    updateChatFab();   // vuelve a mostrar el botón flotante
   }
   async function sendChat(text) {
     text = (text || '').trim();
@@ -1865,6 +2023,7 @@
     setInterval(() => {
       if (S.cart && S.cart.shared && S.route.view === 'cart') {
         updatePresenceBar();
+        updateChatFab();
         if (S.chatOpen) updateChatHeader();
         if (S.drawerOpen) updateDrawer();
       }
